@@ -59,6 +59,30 @@ class TestTemplateGuidanceCoverage(unittest.TestCase):
         self.assertLess(result.confidence, 1.0)
         self.assertEqual(result.grid.row_coords, [0, 5, 10])
 
+    def test_expected_row_count_preserves_detected_rows_when_count_differs(
+        self,
+    ) -> None:
+        grid = GridStructure(
+            row_coords=[0, 3, 10],
+            col_coords=[0, 10],
+            cells=[],
+        )
+
+        result = apply_template_to_grid(
+            grid,
+            FormTemplate(
+                **{
+                    **_template().__dict__,
+                    "expected_row_count": 3,
+                    "uniform_row_height": False,
+                }
+            ),
+            (10, 10),
+        )
+
+        self.assertEqual(result.grid.row_coords, [0, 3, 10])
+        self.assertTrue(result.repaired_rows)
+
 
 if __name__ == "__main__":
     unittest.main()

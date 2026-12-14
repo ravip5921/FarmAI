@@ -132,17 +132,13 @@ def form_template_from_dict(data: dict[str, Any]) -> FormTemplate:
         table.get("line_detection_page_kernel_ratio", 1 / 32)
     )
     if not 0 < line_detection_page_kernel_ratio <= 1:
-        raise ValueError(
-            "Template line_detection_page_kernel_ratio must be in (0, 1]"
-        )
+        raise ValueError("Template line_detection_page_kernel_ratio must be in (0, 1]")
     line_detection_vertical_scale = float(
         table.get("line_detection_vertical_scale", line_detection_min_scale)
     )
     if line_detection_vertical_scale <= 0:
         raise ValueError("Template line_detection_vertical_scale must be positive")
-    column_right_extension_ratio = float(
-        table.get("column_right_extension_ratio", 0.0)
-    )
+    column_right_extension_ratio = float(table.get("column_right_extension_ratio", 0.0))
     if not 0 <= column_right_extension_ratio <= 0.25:
         raise ValueError("Template column_right_extension_ratio must be in [0, 0.25]")
 

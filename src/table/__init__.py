@@ -93,8 +93,7 @@ def _extend_right_column_boundary(
     peaks = [
         index
         for index in range(1, len(profile) - 1)
-        if profile[index] >= profile[index - 1]
-        and profile[index] > profile[index + 1]
+        if profile[index] >= profile[index - 1] and profile[index] > profile[index + 1]
     ]
     if not peaks:
         return grid

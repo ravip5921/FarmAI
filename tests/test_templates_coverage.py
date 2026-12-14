@@ -116,6 +116,61 @@ class TestTemplatesCoverage(unittest.TestCase):
 
             self.assertEqual(get_template_ids(template_dir=missing), [])
 
+    def test_template_table_numeric_options_are_validated(self) -> None:
+        invalid_options = (
+            ({"max_row_gap_ratio": 3.0}, "max_row_gap_ratio"),
+            ({"expected_row_count": 0}, "expected_row_count"),
+            ({"line_detection_min_scale": 0}, "line_detection_min_scale"),
+            (
+                {"line_detection_page_kernel_ratio": 0},
+                "line_detection_page_kernel_ratio",
+            ),
+            ({"line_detection_vertical_scale": 0}, "line_detection_vertical_scale"),
+            ({"column_right_extension_ratio": -0.1}, "column_right_extension_ratio"),
+        )
+        for options, message in invalid_options:
+            with (
+                self.subTest(options=options),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                form_template_from_dict(
+                    _template_data(table={"column_widths": [1, 1], **options})
+                )
+
+    def test_template_optional_table_and_redaction_options_are_loaded(self) -> None:
+        template = form_template_from_dict(
+            {
+                **_template_data(
+                    name="Named",
+                    description="Details",
+                    preprocessing={"max_width": 120, "binarization_k": 0.25},
+                    redaction={
+                        "follow_curved_borders": True,
+                        "follow_column_borders": True,
+                    },
+                ),
+                "table": {
+                    "column_widths": [1, 2],
+                    "min_horizontal_line_length_ratio": 0.5,
+                    "max_row_gap_ratio": 4,
+                    "expected_row_count": 2,
+                    "line_detection_min_scale": 2,
+                    "line_detection_page_kernel_ratio": 0.1,
+                    "line_detection_vertical_scale": 3,
+                    "use_horizontal_candidates_for_rows": True,
+                    "column_right_extension_ratio": 0.2,
+                    "preserve_header_row": True,
+                    "uniform_row_height": True,
+                },
+            }
+        )
+        self.assertEqual(template.name, "Named")
+        self.assertEqual(template.description, "Details")
+        self.assertEqual(template.expected_row_count, 2)
+        self.assertTrue(template.use_horizontal_candidates_for_rows)
+        self.assertTrue(template.redaction_follow_curved_borders)
+        self.assertTrue(template.redaction_follow_column_borders)
+
 
 if __name__ == "__main__":
     unittest.main()

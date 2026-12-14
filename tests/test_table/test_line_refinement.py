@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -27,6 +28,79 @@ class DiffEmptyColumns(list[int]):
 
 
 class TestLineRefinement(unittest.TestCase):
+    def test_fit_expected_row_positions_handles_unusable_candidates(self) -> None:
+        self.assertEqual(
+            line_refinement.fit_expected_row_positions(
+                [0, 10], row_count=0, start=0, end=10
+            ),
+            [],
+        )
+        self.assertEqual(
+            line_refinement.fit_expected_row_positions(
+                [0, 10], row_count=2, start=10, end=0
+            ),
+            [],
+        )
+        self.assertEqual(
+            line_refinement.fit_expected_row_positions(
+                [], row_count=2, start=0, end=20
+            ),
+            [],
+        )
+        self.assertEqual(
+            line_refinement.fit_expected_row_positions(
+                [0, 10], row_count=2, start=0, end=20
+            ),
+            [],
+        )
+        self.assertEqual(
+            line_refinement.fit_expected_row_positions(
+                [0, 5, 20], row_count=2, start=0, end=20
+            ),
+            [],
+        )
+        self.assertEqual(
+            line_refinement.fit_expected_row_positions(
+                [10], row_count=1, start=10, end=11
+            ),
+            [],
+        )
+
+    def test_fit_expected_row_positions_selects_smooth_boundary_sequence(self) -> None:
+        self.assertEqual(
+            line_refinement.fit_expected_row_positions(
+                [0, 9, 10, 20, 30], row_count=3, start=0, end=30
+            ),
+            [0, 10, 20, 30],
+        )
+
+    def test_fit_expected_row_positions_handles_invalid_backtracking_pointer(
+        self,
+    ) -> None:
+        original_full = line_refinement.np.full
+
+        class MissingFinalPointer(np.ndarray):
+            def __setitem__(self, key, value):
+                if key == (2, 2):
+                    return
+                super().__setitem__(key, value)
+
+        def full_with_missing_pointer(shape, fill_value, *args, **kwargs):
+            values = original_full(shape, fill_value, *args, **kwargs)
+            if fill_value == -1:
+                values = values.view(MissingFinalPointer)
+            return values
+
+        with patch.object(
+            line_refinement.np, "full", side_effect=full_with_missing_pointer
+        ):
+            self.assertEqual(
+                line_refinement.fit_expected_row_positions(
+                    [0, 10, 20], row_count=2, start=0, end=20
+                ),
+                [],
+            )
+
     def test_template_preserves_short_header_and_first_data_row(self) -> None:
         rows = [199, 213, 250, 286, 323, 359]
         actual, spacing = line_refinement._trim_row_candidates(
