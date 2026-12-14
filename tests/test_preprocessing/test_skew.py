@@ -33,6 +33,12 @@ class TestSkewStage(unittest.TestCase):
         self.assertEqual(result.metadata.get("skew_angle"), 0.0)
         np.testing.assert_array_equal(result.image, doc.image)
 
+    def test_hough_none_returns_zero_angle(self) -> None:
+        image = np.full((40, 80), 255, dtype=np.uint8)
+
+        with patch("src.preprocessing.skew.cv2.HoughLinesP", return_value=None):
+            self.assertEqual(self.stage.estimate_angle(image), 0.0)
+
     def _make_skewed_lines(
         self, angle_deg: float, height: int = 200, width: int = 400, n: int = 5
     ) -> np.ndarray:

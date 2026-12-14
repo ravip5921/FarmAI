@@ -16,6 +16,18 @@ from src.templates import load_template
 
 
 class TestTemplateRedaction(unittest.TestCase):
+    def test_column_border_detection_none_falls_back_to_grid_bounds(self) -> None:
+        template = load_template("nursery_room_4")
+        image = np.full((50, 130), 255, np.uint8)
+        grid = GridStructure([5, 20, 45], list(range(0, 121, 10)), [])
+
+        with patch("src.privacy.template_redaction.cv2.HoughLinesP", return_value=None):
+            redacted = redact_filtered_template_columns(image, grid, template)
+
+        self.assertTrue(np.all(redacted[5:45, 90:100] == 0))
+        self.assertTrue(np.all(redacted[5:45, 110:120] == 0))
+        self.assertTrue(np.all(redacted[5:45, :90] == 255))
+
     def test_border_masks_accept_both_hough_output_shapes(self) -> None:
         template = load_template("nursery_room_4")
         image = np.full((100, 130, 3), 255, np.uint8)
