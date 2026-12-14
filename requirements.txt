@@ -8,6 +8,7 @@ pytesseract
 pypdfium2
 streamlit
 fastapi
+httpx
 uvicorn
 python-multipart
 jupyter

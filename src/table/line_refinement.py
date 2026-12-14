@@ -206,8 +206,8 @@ def fit_expected_row_positions(
 
     # dp[k][j] is the cheapest sequence of k+1 boundaries ending at j.
     count = row_count + 1
-    costs = np.full((count, len(available)), np.inf, dtype=np.float64)
-    previous = np.full((count, len(available)), -1, dtype=np.int32)
+    costs: np.ndarray = np.full((count, len(available)), np.inf, dtype=np.float64)
+    previous: np.ndarray = np.full((count, len(available)), -1, dtype=np.int32)
     costs[0, 0] = 0.0
     min_gap = target_spacing * 0.55
     max_gap = target_spacing * 1.5

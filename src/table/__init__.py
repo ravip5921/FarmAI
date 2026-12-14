@@ -84,7 +84,8 @@ def _extend_right_column_boundary(
         return grid
 
     foreground = image[top:bottom, search_start : search_end + 1] < 128
-    profile = np.count_nonzero(foreground, axis=0).astype(np.float64)
+    raw_profile = np.count_nonzero(foreground, axis=0)
+    profile = raw_profile.astype(np.float64)
     smoothing = max(5, int(round(span / 100)))
     profile = np.convolve(
         profile, np.ones(smoothing, dtype=np.float64) / smoothing, mode="same"
@@ -103,7 +104,12 @@ def _extend_right_column_boundary(
     if not credible:
         return grid
 
-    extended_right = search_start + credible[-1]
+    smoothed_peak = credible[-1]
+    refine_radius = max(1, smoothing // 2)
+    refine_left = max(0, smoothed_peak - refine_radius)
+    refine_right = min(len(raw_profile), smoothed_peak + refine_radius + 1)
+    refined_peak = refine_left + int(np.argmax(raw_profile[refine_left:refine_right]))
+    extended_right = search_start + refined_peak
     if extended_right <= right:
         return grid
     return GridStructure(
@@ -292,7 +298,10 @@ def process_table_image(
                         col_coords=grid.col_coords,
                         cells=grid.cells,
                     )
-        if template.column_right_extension_ratio:
+        if (
+            template.column_right_extension_ratio
+            and template.min_horizontal_line_length_ratio is not None
+        ):
             grid = _extend_right_column_boundary(
                 image,
                 grid,
