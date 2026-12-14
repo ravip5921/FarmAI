@@ -148,7 +148,9 @@ def _merge_axis_candidates(coords: list[int], tolerance: int) -> list[int]:
     return [int(round(float(np.mean(cluster)))) for cluster in clusters]
 
 
-def _fill_missing_regular_positions(coords: list[int], spacing: int) -> list[int]:
+def _fill_missing_regular_positions(
+    coords: list[int], spacing: int, *, max_gap_ratio: float = 3.25
+) -> list[int]:
     if len(coords) < 2 or spacing <= 0:
         return sorted(coords)
 
@@ -158,12 +160,83 @@ def _fill_missing_regular_positions(coords: list[int], spacing: int) -> list[int
         filled.append(left)
         gap = right - left
         steps = int(round(gap / spacing))
-        if steps > 1 and gap <= spacing * 3.25:
+        if steps > 1 and gap <= spacing * max_gap_ratio:
             for step in range(1, steps):
                 filled.append(int(round(left + step * gap / steps)))
 
     filled.append(sorted_coords[-1])
     return filled
+
+
+def fit_expected_row_positions(
+    candidates: list[int],
+    *,
+    row_count: int,
+    start: int,
+    end: int,
+) -> list[int]:
+    """Select detected row rules matching a known row count.
+
+    The dynamic program favors a smooth sequence of locally detected rules,
+    while rejecting nearby duplicate peaks. This preserves perspective-driven
+    changes in row height instead of imposing a single global spacing.
+    """
+    if row_count < 1 or end <= start:
+        return []
+
+    target_spacing = (end - start) / row_count
+    tolerance = max(4, int(round(target_spacing * 0.3)))
+    available = sorted(
+        {
+            int(candidate)
+            for candidate in candidates
+            if start - tolerance <= candidate <= end + tolerance
+        }
+    )
+    if not available:
+        return []
+
+    start_index = min(range(len(available)), key=lambda i: abs(available[i] - start))
+    end_index = min(range(len(available)), key=lambda i: abs(available[i] - end))
+    if start_index >= end_index:
+        return []
+    available = available[start_index : end_index + 1]
+    if len(available) < row_count + 1:
+        return []
+
+    # dp[k][j] is the cheapest sequence of k+1 boundaries ending at j.
+    count = row_count + 1
+    costs = np.full((count, len(available)), np.inf, dtype=np.float64)
+    previous = np.full((count, len(available)), -1, dtype=np.int32)
+    costs[0, 0] = 0.0
+    min_gap = target_spacing * 0.55
+    max_gap = target_spacing * 1.5
+    for selected in range(1, count):
+        for current in range(1, len(available)):
+            for prior in range(current):
+                if not np.isfinite(costs[selected - 1, prior]):
+                    continue
+                gap = available[current] - available[prior]
+                if gap < min_gap or gap > max_gap:
+                    continue
+                step_cost = ((gap - target_spacing) / target_spacing) ** 2
+                cost = costs[selected - 1, prior] + step_cost
+                if cost < costs[selected, current]:
+                    costs[selected, current] = cost
+                    previous[selected, current] = prior
+
+    last = len(available) - 1
+    if not np.isfinite(costs[-1, last]):
+        return []
+
+    selected_indices = [last]
+    for selected in range(count - 1, 0, -1):
+        last = int(previous[selected, last])
+        if last < 0:
+            return []
+        selected_indices.append(last)
+    selected_indices.reverse()
+    return [available[index] for index in selected_indices]
 
 
 def _trim_row_candidates(
@@ -172,6 +245,7 @@ def _trim_row_candidates(
     axis_length: int,
     *,
     preserve_header_row: bool = False,
+    max_gap_ratio: float = 3.25,
 ) -> tuple[list[int], int]:
     if len(rows) < 2:
         return rows, 0
@@ -200,7 +274,7 @@ def _trim_row_candidates(
     if spacing > 0:
         end_index = len(spacing_rows)
         for index, gap in enumerate(np.diff(spacing_rows)):
-            if int(gap) > spacing * 3.25:
+            if int(gap) > spacing * max_gap_ratio:
                 end_index = index + 1
                 break
         table_rows = spacing_rows[:end_index]
@@ -213,7 +287,9 @@ def _trim_row_candidates(
             )
         else:
             table_rows = _merge_close_positions(table_rows, spacing)
-        table_rows = _fill_missing_regular_positions(table_rows, spacing)
+        table_rows = _fill_missing_regular_positions(
+            table_rows, spacing, max_gap_ratio=max_gap_ratio
+        )
 
     if len(table_rows) < 2:
         return rows, spacing
@@ -618,6 +694,7 @@ def refine_grid_with_projection_profiles(
     intersection_centroids: list[tuple[int, int]] | None = None,
     *,
     preserve_header_row: bool = False,
+    max_row_gap_ratio: float = 3.25,
 ) -> GridRefinementResult:
     """Snap grid axes to projection-profile peaks from line masks."""
     if horizontal_mask.ndim != 2 or vertical_mask.ndim != 2:
@@ -663,6 +740,7 @@ def refine_grid_with_projection_profiles(
         row_support,
         height,
         preserve_header_row=preserve_header_row,
+        max_gap_ratio=max_row_gap_ratio,
     )
 
     endpoint_tolerance = max(1, min(8, width // 220))

@@ -2,7 +2,7 @@
   "id": "nursery_room_4",
   "name": "Nursery Room",
   "description": "Template for Nursery Room daily logs, including the detached manager-initials column.",
-  "table": {"column_widths": [1.6, 1.7, 1.6, 1.6, 0.3, 1.6, 2.3, 0.3, 14.0, 2.5, 0.3, 1.6], "uniform_row_height": false, "min_horizontal_line_length_ratio": 0.045},
+  "table": {"column_widths": [1.6, 1.7, 1.6, 1.6, 0.3, 1.6, 2.3, 0.3, 14.0, 2.5, 0.3, 1.6], "uniform_row_height": false, "min_horizontal_line_length_ratio": 0.045, "max_row_gap_ratio": 5.0, "expected_row_count": 33, "line_detection_min_scale": 0.8, "line_detection_page_kernel_ratio": 0.0125, "line_detection_vertical_scale": 1.7, "use_horizontal_candidates_for_rows": true, "column_right_extension_ratio": 0.12},
   "redaction": {"follow_column_borders": true},
   "columns": [
     {"index": 0, "key": "date", "name": "Date", "value_type": "date_dd_mon", "format": "DD-Mon", "common_values": [], "filter_out": false},

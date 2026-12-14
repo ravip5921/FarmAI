@@ -19,7 +19,11 @@ from .intersections import (
     detect_intersections,
 )
 from .line_detection import LineDetectionResult, LineDetectionStage, detect_lines
-from .line_refinement import GridRefinementResult, refine_grid_with_projection_profiles
+from .line_refinement import (
+    GridRefinementResult,
+    fit_expected_row_positions,
+    refine_grid_with_projection_profiles,
+)
 from .perspective_correction import (
     PerspectiveCorrectionResult,
     correct_table_perspective,
@@ -56,6 +60,56 @@ def _resolve_stem(image_name: str | Path | None) -> str:
 def _save_preview(debug_dir: Path, prefix: str, stem: str, image: np.ndarray) -> None:
     save_debug(
         debug_dir / f"{prefix}_{stem}.png", prefix.replace("_", " ").title(), image
+    )
+
+
+def _extend_right_column_boundary(
+    image: np.ndarray,
+    grid: GridStructure,
+    search_ratio: float,
+) -> GridStructure:
+    """Recover a faint detached right border from the row-bounded ink profile."""
+    if search_ratio <= 0 or len(grid.col_coords) < 2 or len(grid.row_coords) < 2:
+        return grid
+
+    height, width = image.shape[:2]
+    left = min(grid.col_coords)
+    right = max(grid.col_coords)
+    span = right - left
+    search_start = right + 1
+    search_end = min(width - 1, right + int(round(span * search_ratio)))
+    top = max(0, min(grid.row_coords))
+    bottom = min(height, max(grid.row_coords) + 1)
+    if span <= 0 or search_end <= search_start or bottom <= top:
+        return grid
+
+    foreground = image[top:bottom, search_start : search_end + 1] < 128
+    profile = np.count_nonzero(foreground, axis=0).astype(np.float64)
+    smoothing = max(5, int(round(span / 100)))
+    profile = np.convolve(
+        profile, np.ones(smoothing, dtype=np.float64) / smoothing, mode="same"
+    )
+    peaks = [
+        index
+        for index in range(1, len(profile) - 1)
+        if profile[index] >= profile[index - 1]
+        and profile[index] > profile[index + 1]
+    ]
+    if not peaks:
+        return grid
+
+    strongest = max(float(profile[index]) for index in peaks)
+    credible = [index for index in peaks if profile[index] >= strongest * 0.35]
+    if not credible:
+        return grid
+
+    extended_right = search_start + credible[-1]
+    if extended_right <= right:
+        return grid
+    return GridStructure(
+        row_coords=list(grid.row_coords),
+        col_coords=[*grid.col_coords[:-1], extended_right],
+        cells=grid.cells,
     )
 
 
@@ -129,10 +183,37 @@ def process_table_image(
         raise ValueError("process_table_image expects a 2D binary bitmap image")
 
     stem = _resolve_stem(image_name)
-    if template is not None and template.min_horizontal_line_length_ratio is not None:
+    if template is not None and template.use_horizontal_candidates_for_rows:
+        # Keep the normal grid pass for stable column boundaries. Nursery's
+        # looser horizontal pass only supplies row candidates; its weaker
+        # crossings must not shrink the column span.
         line_detection = detect_lines(
             image,
+            min_line_scale=1.7,
             min_horizontal_line_length_ratio=template.min_horizontal_line_length_ratio,
+            page_kernel_ratio=1 / 32,
+            vertical_line_scale=1.7,
+        )
+        row_line_detection = detect_lines(
+            image,
+            min_line_scale=template.line_detection_min_scale,
+            min_horizontal_line_length_ratio=template.min_horizontal_line_length_ratio,
+            page_kernel_ratio=template.line_detection_page_kernel_ratio,
+            vertical_line_scale=template.line_detection_vertical_scale,
+        )
+        line_detection = LineDetectionResult(
+            horizontal_mask=line_detection.horizontal_mask,
+            vertical_mask=line_detection.vertical_mask,
+            horizontal_candidate_mask=row_line_detection.horizontal_candidate_mask,
+            row_vertical_mask=row_line_detection.vertical_mask,
+        )
+    elif template is not None:
+        line_detection = detect_lines(
+            image,
+            min_line_scale=template.line_detection_min_scale,
+            min_horizontal_line_length_ratio=template.min_horizontal_line_length_ratio,
+            page_kernel_ratio=template.line_detection_page_kernel_ratio,
+            vertical_line_scale=template.line_detection_vertical_scale,
         )
     else:
         line_detection = detect_lines(image)
@@ -164,10 +245,59 @@ def process_table_image(
         image.shape,
         intersection_centroids=intersections.centroids,
         preserve_header_row=template.preserve_header_row if template else False,
+        max_row_gap_ratio=(
+            template.max_row_gap_ratio
+            if template and not template.use_horizontal_candidates_for_rows
+            else 3.25
+        ),
     )
     grid = grid_refinement.grid if grid_refinement.grid.cells else raw_grid
     template_grid = None
     if template is not None:
+        if (
+            template.expected_row_count is not None
+            and template.use_horizontal_candidates_for_rows
+            and line_detection.horizontal_candidate_mask is not None
+        ):
+            row_vertical_mask = (
+                line_detection.row_vertical_mask
+                if line_detection.row_vertical_mask is not None
+                else line_detection.vertical_mask
+            )
+            row_candidates = refine_grid_with_projection_profiles(
+                line_detection.horizontal_candidate_mask,
+                row_vertical_mask,
+                image.shape,
+                max_row_gap_ratio=template.max_row_gap_ratio,
+            ).row_candidates
+            vertical_points = cv2.findNonZero(row_vertical_mask)
+            spacing = grid_refinement.estimated_row_spacing
+            if vertical_points is not None and spacing > 0:
+                vertical_y = vertical_points.reshape(-1, 2)[:, 1]
+                # The photographed rules lose crossings at the detached top
+                # header. Extend the observed vertical-rule span by two row
+                # spacings above and a small fraction below, then snap both
+                # ends to horizontal candidates in fit_expected_row_positions.
+                row_start = max(0, int(vertical_y.min()) - 2 * spacing)
+                row_end = int(vertical_y.max() + round(spacing * 0.2))
+                fitted_rows = fit_expected_row_positions(
+                    row_candidates,
+                    row_count=template.expected_row_count,
+                    start=row_start,
+                    end=row_end,
+                )
+                if len(fitted_rows) == template.expected_row_count + 1:
+                    grid = GridStructure(
+                        row_coords=fitted_rows,
+                        col_coords=grid.col_coords,
+                        cells=grid.cells,
+                    )
+        if template.column_right_extension_ratio:
+            grid = _extend_right_column_boundary(
+                image,
+                grid,
+                template.column_right_extension_ratio,
+            )
         template_grid = apply_template_to_grid(grid, template, image.shape)
         if template_grid.grid.cells:
             grid = template_grid.grid

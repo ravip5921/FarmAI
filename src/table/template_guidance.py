@@ -102,11 +102,21 @@ def apply_template_to_grid(
     left = min(grid.col_coords)
     right = max(grid.col_coords)
     col_coords = _proportional_columns(left, right, template.column_widths)
-    row_coords = (
-        _regular_rows(grid.row_coords)
-        if template.uniform_row_height
-        else list(grid.row_coords)
-    )
+    if (
+        template.expected_row_count is not None
+        and len(grid.row_coords) == template.expected_row_count + 1
+    ):
+        row_coords = list(grid.row_coords)
+    elif template.expected_row_count is not None:
+        # Keep detected boundaries if the expected count could not be matched;
+        # global interpolation can drift across perspective-distorted photos.
+        row_coords = list(grid.row_coords)
+    else:
+        row_coords = (
+            _regular_rows(grid.row_coords)
+            if template.uniform_row_height
+            else list(grid.row_coords)
+        )
 
     repaired = _grid_from_axis_coordinates(row_coords, col_coords, image_shape)
     confidence = _column_count_score(len(grid.col_coords), expected_columns)
@@ -120,5 +130,7 @@ def apply_template_to_grid(
         grid=repaired,
         confidence=float(confidence),
         repaired_columns=True,
-        repaired_rows=template.uniform_row_height,
+        repaired_rows=(
+            template.uniform_row_height or template.expected_row_count is not None
+        ),
     )

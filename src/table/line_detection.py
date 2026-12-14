@@ -14,6 +14,8 @@ from src.core.stage import PipelineStage
 class LineDetectionResult:
     horizontal_mask: np.ndarray
     vertical_mask: np.ndarray
+    horizontal_candidate_mask: np.ndarray | None = None
+    row_vertical_mask: np.ndarray | None = None
 
 
 class LineDetectionStage(PipelineStage):
@@ -24,9 +26,15 @@ class LineDetectionStage(PipelineStage):
         min_line_scale: float = 1.55,
         *,
         min_horizontal_line_length_ratio: float | None = None,
+        page_kernel_ratio: float = 1 / 32,
+        vertical_line_scale: float | None = None,
     ):
         self.min_line_scale = min_line_scale
         self.min_horizontal_line_length_ratio = min_horizontal_line_length_ratio
+        self.page_kernel_ratio = page_kernel_ratio
+        self.vertical_line_scale = (
+            min_line_scale if vertical_line_scale is None else vertical_line_scale
+        )
 
     def _ensure_binary(self, image: np.ndarray) -> np.ndarray:
         if image.dtype != np.uint8:
@@ -81,9 +89,15 @@ class LineDetectionStage(PipelineStage):
         self, binary: np.ndarray, char_height: int
     ) -> tuple[int, int, int]:
         char_kernel_size = max(3, int(char_height * self.min_line_scale))
-        page_kernel_size = max(3, binary.shape[1] // 32)
+        page_kernel_size = max(3, int(round(binary.shape[1] * self.page_kernel_ratio)))
         horizontal_size = max(char_kernel_size, page_kernel_size)
-        vertical_size = max(3, int(horizontal_size * 0.6), binary.shape[0] // 80)
+        vertical_reference_size = max(
+            max(3, int(char_height * self.vertical_line_scale)),
+            max(3, binary.shape[1] // 32),
+        )
+        vertical_size = max(
+            3, int(vertical_reference_size * 0.6), binary.shape[0] // 80
+        )
         return horizontal_size, vertical_size, page_kernel_size
 
     def _close_gaps(
@@ -295,6 +309,8 @@ class LineDetectionStage(PipelineStage):
                     max_thickness=max_thickness,
                 )
 
+        horizontal_candidate_mask = horizontal_mask.copy()
+
         # Final gate: real table vertical rules should cross horizontal rules.
         crossing_threshold = 1 if binary.shape[0] < 200 else 2
         vertical_mask = self._retain_vertical_components_with_crossings(
@@ -329,6 +345,7 @@ class LineDetectionStage(PipelineStage):
 
         result = DocumentImage(binary, metadata)
         result.metadata["horizontal_mask"] = horizontal_mask
+        result.metadata["horizontal_candidate_mask"] = horizontal_candidate_mask
         result.metadata["vertical_mask"] = vertical_mask
         return result
 
@@ -338,15 +355,20 @@ def detect_lines(
     min_line_scale: float = 1.7,
     *,
     min_horizontal_line_length_ratio: float | None = None,
+    page_kernel_ratio: float = 1 / 32,
+    vertical_line_scale: float | None = None,
 ) -> LineDetectionResult:
     """Convenience function for line extraction without pipeline wiring."""
     doc = DocumentImage(binary)
     stage = LineDetectionStage(
         min_line_scale=min_line_scale,
         min_horizontal_line_length_ratio=min_horizontal_line_length_ratio,
+        page_kernel_ratio=page_kernel_ratio,
+        vertical_line_scale=vertical_line_scale,
     )
     result = stage.process(doc)
     return LineDetectionResult(
         horizontal_mask=result.metadata["horizontal_mask"],
         vertical_mask=result.metadata["vertical_mask"],
+        horizontal_candidate_mask=result.metadata["horizontal_candidate_mask"],
     )

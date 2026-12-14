@@ -31,6 +31,13 @@ class FormTemplate:
     columns: tuple[TemplateColumn, ...]
     preserve_header_row: bool = False
     min_horizontal_line_length_ratio: float | None = None
+    max_row_gap_ratio: float = 3.25
+    expected_row_count: int | None = None
+    line_detection_min_scale: float = 1.7
+    line_detection_page_kernel_ratio: float = 1 / 32
+    line_detection_vertical_scale: float = 1.7
+    use_horizontal_candidates_for_rows: bool = False
+    column_right_extension_ratio: float = 0.0
     redaction_follow_column_borders: bool = False
     redaction_follow_curved_borders: bool = False
     preprocessing_max_width: int | None = None
@@ -110,6 +117,35 @@ def form_template_from_dict(data: dict[str, Any]) -> FormTemplate:
                 "Template min_horizontal_line_length_ratio must be in (0, 1]"
             )
 
+    max_row_gap_ratio = float(table.get("max_row_gap_ratio", 3.25))
+    if max_row_gap_ratio < 3.25:
+        raise ValueError("Template max_row_gap_ratio must be at least 3.25")
+    expected_row_count = table.get("expected_row_count")
+    if expected_row_count is not None:
+        expected_row_count = int(expected_row_count)
+        if expected_row_count < 1:
+            raise ValueError("Template expected_row_count must be positive")
+    line_detection_min_scale = float(table.get("line_detection_min_scale", 1.7))
+    if line_detection_min_scale <= 0:
+        raise ValueError("Template line_detection_min_scale must be positive")
+    line_detection_page_kernel_ratio = float(
+        table.get("line_detection_page_kernel_ratio", 1 / 32)
+    )
+    if not 0 < line_detection_page_kernel_ratio <= 1:
+        raise ValueError(
+            "Template line_detection_page_kernel_ratio must be in (0, 1]"
+        )
+    line_detection_vertical_scale = float(
+        table.get("line_detection_vertical_scale", line_detection_min_scale)
+    )
+    if line_detection_vertical_scale <= 0:
+        raise ValueError("Template line_detection_vertical_scale must be positive")
+    column_right_extension_ratio = float(
+        table.get("column_right_extension_ratio", 0.0)
+    )
+    if not 0 <= column_right_extension_ratio <= 0.25:
+        raise ValueError("Template column_right_extension_ratio must be in [0, 0.25]")
+
     preprocessing = data.get("preprocessing") or {}
     max_width = preprocessing.get("max_width")
     if max_width is not None:
@@ -129,6 +165,15 @@ def form_template_from_dict(data: dict[str, Any]) -> FormTemplate:
         columns=columns,
         preserve_header_row=bool(table.get("preserve_header_row", False)),
         min_horizontal_line_length_ratio=line_length_ratio,
+        max_row_gap_ratio=max_row_gap_ratio,
+        expected_row_count=expected_row_count,
+        line_detection_min_scale=line_detection_min_scale,
+        line_detection_page_kernel_ratio=line_detection_page_kernel_ratio,
+        line_detection_vertical_scale=line_detection_vertical_scale,
+        use_horizontal_candidates_for_rows=bool(
+            table.get("use_horizontal_candidates_for_rows", False)
+        ),
+        column_right_extension_ratio=column_right_extension_ratio,
         preprocessing_max_width=max_width,
         binarization_k=binarization_k,
         redaction_follow_curved_borders=bool(
