@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      check_ssh_only:
+        description: Check production SSH access without promoting the release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -93,35 +98,60 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$TESTED_COMMIT"
 
-      - name: Configure SSH
+      - name: Install cloudflared
+        run: |
+          set -euo pipefail
+          client="$RUNNER_TEMP/cloudflared"
+          curl --fail --silent --show-error --location --max-time 60 \
+            https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64 \
+            --output "$client"
+          printf '%s  %s\n' '55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef' "$client" | sha256sum --check
+          chmod 0755 "$client"
+          printf '%s\n' "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Check SSH and promote tested release
         env:
           DEPLOY_HOST: ${{ secrets.FARMAI_DEPLOY_HOST }}
-          DEPLOY_PORT: ${{ secrets.FARMAI_DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.FARMAI_DEPLOY_USER }}
           DEPLOY_KEY: ${{ secrets.FARMAI_DEPLOY_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.FARMAI_DEPLOY_KNOWN_HOSTS }}
-        run: |
-          set -euo pipefail
-          install -d -m 0700 ~/.ssh
-          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/farmai_deploy_key
-          chmod 0600 ~/.ssh/farmai_deploy_key
-          if [ -n "$DEPLOY_KNOWN_HOSTS" ]; then
-            printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          else
-            ssh-keyscan -p "$DEPLOY_PORT" "$DEPLOY_HOST" > ~/.ssh/known_hosts
-          fi
-          chmod 0600 ~/.ssh/known_hosts
-
-      - name: Stage, verify, and atomically promote release
-        env:
-          DEPLOY_HOST: ${{ secrets.FARMAI_DEPLOY_HOST }}
-          DEPLOY_PORT: ${{ secrets.FARMAI_DEPLOY_PORT }}
-          DEPLOY_USER: ${{ secrets.FARMAI_DEPLOY_USER }}
+          TUNNEL_SERVICE_TOKEN_ID: ${{ secrets.FARMAI_CF_ACCESS_CLIENT_ID }}
+          TUNNEL_SERVICE_TOKEN_SECRET: ${{ secrets.FARMAI_CF_ACCESS_CLIENT_SECRET }}
           TESTED_COMMIT: ${{ needs.release-gate.outputs.commit }}
+          CHECK_SSH_ONLY: ${{ inputs.check_ssh_only }}
         run: |
           set -euo pipefail
-          ssh \
-            -i ~/.ssh/farmai_deploy_key \
-            -p "$DEPLOY_PORT" \
-            "$DEPLOY_USER@$DEPLOY_HOST" \
+          : "${DEPLOY_HOST:?Set FARMAI_DEPLOY_HOST}"
+          : "${DEPLOY_USER:?Set FARMAI_DEPLOY_USER}"
+          : "${DEPLOY_KEY:?Set FARMAI_DEPLOY_KEY}"
+          : "${DEPLOY_KNOWN_HOSTS:?Set FARMAI_DEPLOY_KNOWN_HOSTS}"
+          : "${TUNNEL_SERVICE_TOKEN_ID:?Set FARMAI_CF_ACCESS_CLIENT_ID}"
+          : "${TUNNEL_SERVICE_TOKEN_SECRET:?Set FARMAI_CF_ACCESS_CLIENT_SECRET}"
+          umask 077
+          ssh_dir="$(mktemp -d "$RUNNER_TEMP/farmai-ssh.XXXXXX")"
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          if ! ssh-keygen -F "$DEPLOY_HOST" -f "$ssh_dir/known_hosts" >/dev/null; then
+            printf '%s\n' '::error::FARMAI_DEPLOY_KNOWN_HOSTS needs a pinned entry for FARMAI_DEPLOY_HOST.'
+            exit 1
+          fi
+          unset DEPLOY_KEY DEPLOY_KNOWN_HOSTS
+          ssh_args=(
+            -o BatchMode=yes
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts"
+            -o ConnectTimeout=20
+            -o 'ProxyCommand=cloudflared access ssh --hostname %h'
+            -i "$ssh_dir/key"
+            -l "$DEPLOY_USER"
+            -- "$DEPLOY_HOST"
+          )
+          timeout 30s ssh "${ssh_args[@]}" true
+          if [[ "$CHECK_SSH_ONLY" == true ]]; then
+            exit 0
+          fi
+          ssh "${ssh_args[@]}" \
             "bash -s -- '$TESTED_COMMIT'" \
             < deploy/deploy-release.sh

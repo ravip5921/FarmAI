@@ -165,15 +165,21 @@ finishes.
 
 The production environment needs these secrets:
 
-- `FARMAI_DEPLOY_HOST`
-- `FARMAI_DEPLOY_PORT`
-- `FARMAI_DEPLOY_USER`
-- `FARMAI_DEPLOY_KEY`
-- `FARMAI_DEPLOY_KNOWN_HOSTS` (recommended pinned `known_hosts` line)
+- `FARMAI_DEPLOY_HOST`: `s367-ssh.cht77.com`
+- `FARMAI_DEPLOY_USER`: the Linux deployment account on S367
+- `FARMAI_DEPLOY_KEY`: the private key authorized for that account
+- `FARMAI_DEPLOY_KNOWN_HOSTS`: a verified `known_hosts` entry for
+  `s367-ssh.cht77.com`, using the SSH host key supplied by the S367 admin
+- `FARMAI_CF_ACCESS_CLIENT_ID` and `FARMAI_CF_ACCESS_CLIENT_SECRET`: a dedicated
+  Cloudflare Access service token allowed by a Service Auth policy for the
+  SSH hostname
 
-If `FARMAI_DEPLOY_KNOWN_HOSTS` is temporarily absent, the workflow falls back
-to `ssh-keyscan`; pinning the server key is safer. Protect the GitHub
-`production` environment if deployment approval is desired.
+The runner connects through `cloudflared`. Cloudflare verifies the service
+token, then S367 verifies the SSH deploy key. `FARMAI_DEPLOY_PORT` is no longer
+used. To check the connection before your first promotion, manually run the
+workflow with `check_ssh_only` enabled. It runs the release gates and executes
+`true` on S367 after login. Pushes to `main` continue to promote automatically
+when all checks pass.
 
 ## Promotion and rollback behavior
 
